@@ -1,0 +1,49 @@
+{
+  "name": "@k18k/k",
+  "version": "0.1.0",
+  "description": "Tiny schema validator that emits JSON Schema, and functions that validate their input",
+  "keywords": [
+    "json-schema",
+    "schema",
+    "typescript",
+    "validation"
+  ],
+  "license": "Unlicense",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/k18k/k.git"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/k.mjs",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "prepare": "npm run build",
+    "check": "tsc --noEmit",
+    "pretest": "npm run build && npm run check",
+    "test": "node --test --experimental-test-coverage --test-coverage-exclude='test/**' --test-coverage-exclude='dist/**' 'test/**/*.test.ts'",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
+    "tsdown": "^0.23.10",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
