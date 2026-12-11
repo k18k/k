@@ -30,28 +30,28 @@ createIngress({ port: "400" }); // compile error, and a KError at runtime
 - [Behaviour worth knowing](#behaviour-worth-knowing)
 - [What k does not do](#what-k-does-not-do)
 - [Development](#development)
-- [Publishing](#publishing)
+- [Releasing](#releasing)
 - [Licence](#licence)
 
 ## Install
 
-k is published to GitHub Packages, not to the public npm registry. GitHub Packages asks for a token even to install a public package.
+k installs straight from its public GitHub repository, with no account, token or registry setup:
 
-1. Create a GitHub personal access token (classic) with the `read:packages` scope.
-2. Point the `@k18k` scope at GitHub Packages in an `.npmrc` file, next to your `package.json` or in your home folder:
+```sh
+npm install "git+https://github.com/k18k/k.git#semver:^0.2.0" --allow-git=root
+```
 
-   ```ini
-   @k18k:registry=https://npm.pkg.github.com
-   //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
-   ```
+npm 12 and newer refuse git dependencies unless told otherwise, which is what `--allow-git=root` is for. To keep later installs working, put the setting in an `.npmrc` file next to your `package.json`:
 
-   Keep the token itself in the `GITHUB_TOKEN` environment variable, not in the file.
+```ini
+allow-git=root
+```
 
-3. Install:
+npm builds k while fetching it. It then reports that k's `prepare` script was blocked at install; that second run is not needed. To silence the report:
 
-   ```sh
-   npm install @k18k/k
-   ```
+```sh
+npm deny-scripts @k18k/k
+```
 
 k is an ES module. It runs on Node.js 22 or newer and in current browsers and bundlers. Its types need TypeScript 5.4 or newer.
 
@@ -373,24 +373,14 @@ The tests are in [test/](test/):
 | `json-schema.test.ts` | Random schemas and values, judged by an independent JSON Schema reader that must agree with k |
 | `interop.test.ts`     | Standard Schema, and the built package in `dist/`                                             |
 
-## Publishing
+## Releasing
 
-The package publishes to GitHub Packages under the `k18k` owner; `publishConfig` in `package.json` already points there.
+A release is a version tag; installs pick the newest tag that matches their range.
 
-1. Log in once with a GitHub token that has the `write:packages` scope:
-
-   ```sh
-   npm login --scope=@k18k --registry=https://npm.pkg.github.com
-   ```
-
-2. Set the new version and publish. Publishing builds `dist/` first.
-
-   ```sh
-   npm version patch
-   npm publish
-   ```
-
-Only `dist/`, `package.json`, the licence and this README go into the published package.
+```sh
+npm version minor   # sets the version, commits and tags it
+git push --follow-tags
+```
 
 ## Licence
 
