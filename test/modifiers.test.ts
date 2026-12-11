@@ -68,9 +68,34 @@ test("a union of objects tells its variants apart by their keys", () => {
     kind: "amount",
     workedMinutes: 30,
   });
+});
+
+test("a failed union reports the member that came closest", () => {
+  const entryTime = k.s.union([
+    k.s.object({ kind: k.s.enum(["fromTo"]), from: k.s.string(), to: k.s.string() }),
+    k.s.object({ kind: k.s.enum(["amount"]), workedMinutes: k.s.integer().min(1) }),
+  ]);
+  assert.deepEqual(issuesOf({ schema: entryTime, input: { kind: "amount", workedMinutes: 0 } }), [
+    "anyOf",
+    "workedMinutes.minimum",
+  ]);
   assert.deepEqual(issuesOf({ schema: entryTime, input: { kind: "amount", from: "a", to: "b" } }), [
     "anyOf",
+    "kind.enum",
   ]);
+  // A member that refuses the value's type is never the closest one.
+  assert.deepEqual(issuesOf({ schema: entryTime, input: "amount" }), ["anyOf"]);
+  assert.deepEqual(issuesOf({ schema: k.s.union([k.s.string().min(3), entryTime]), input: "ab" }), [
+    "anyOf",
+    "minLength",
+  ]);
+  // The first member wins a tie.
+  const tied = k.s.union([k.s.string().min(3), k.s.string().pattern("^x")]);
+  assert.deepEqual(issuesOf({ schema: tied, input: "ab" }), ["anyOf", "minLength"]);
+  assert.deepEqual(
+    issuesOf({ schema: k.s.object({ at: entryTime }), input: { at: { kind: "amount" } } }),
+    ["at.anyOf", "at.workedMinutes.required"],
+  );
 });
 
 test("transform runs after validation and only on valid input", (t) => {

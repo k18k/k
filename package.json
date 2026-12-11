@@ -1,6 +1,6 @@
 {
   "name": "@k18k/k",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tiny schema validator that emits JSON Schema, and functions that validate their input",
   "keywords": [
     "json-schema",

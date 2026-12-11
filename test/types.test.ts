@@ -174,3 +174,39 @@ test("fromJson accepts the input type or a string and returns the output type", 
   ] = [true, true, true, true, true];
   assert.ok(checks.every(Boolean));
 });
+
+test("tuple, and, partial and refine keep precise types", () => {
+  const point = k.s.tuple([k.s.number(), k.s.string().transform(Number), k.s.boolean().optional()]);
+  const person = k.s
+    .looseObject({ name: k.s.string() })
+    .and(k.s.looseObject({ age: k.s.integer() }));
+  const patch = k.s.object({ id: k.s.string(), tags: k.s.array(k.s.string()) }).partial();
+  const even = k.s.integer().refine({ code: "odd", is: (amount) => amount % 2 === 0 });
+
+  const checks: [
+    Equal<KOutput<typeof point>, [number, number, boolean | undefined]>,
+    Equal<KInput<typeof point>, [number, string, boolean | undefined]>,
+    Equal<KOutput<typeof person>, { name: string } & { age: number }>,
+    Equal<KOutput<typeof patch>, { id?: string | undefined; tags?: string[] | undefined }>,
+    Equal<KOutput<typeof even>, number>,
+  ] = [true, true, true, true, true];
+  assert.ok(checks.every(Boolean));
+});
+
+test("recursive, async and read schemas have the types they are given", () => {
+  type Category = { name: string; children: Category[] };
+  const category = k.s.recursive<Category>({
+    name: "category",
+    build: (self) => k.s.object({ name: k.s.string(), children: k.s.array(self) }),
+  });
+  const length = k.s.string().transform(async (text) => text.length);
+  const read = k.s.jsonSchema({ type: "string" });
+
+  const checks: [
+    Equal<KOutput<typeof category>, Category>,
+    Equal<KOutput<typeof length>, number>,
+    Equal<ReturnType<typeof length.parseAsync>, Promise<number>>,
+    Equal<KOutput<typeof read>, unknown>,
+  ] = [true, true, true, true];
+  assert.ok(checks.every(Boolean));
+});

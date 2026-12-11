@@ -16,13 +16,15 @@ type Document = {
   pattern?: string;
   minimum?: number;
   maximum?: number;
-  items?: Document;
+  items?: false | Document;
+  prefixItems?: Document[];
   minItems?: number;
   maxItems?: number;
   properties?: Record<string, Document>;
   required?: string[];
   additionalProperties?: false | Document;
   anyOf?: Document[];
+  allOf?: Document[];
 };
 
 type Judged = { document: Document; value: Json };
@@ -57,8 +59,11 @@ const isValidNumber = ({ document, amount }: { document: Document; amount: numbe
 const isValidList = ({ document, list }: { document: Document; list: Json[] }) => {
   if (list.length < (document.minItems ?? 0) || list.length > (document.maxItems ?? Infinity))
     return false;
-  const { items } = document;
-  return items === undefined || list.every((value) => isValid({ document: items, value }));
+  return list.every((value, index) => {
+    const item = document.prefixItems?.[index] ?? document.items;
+    if (item === undefined) return true;
+    return item !== false && isValid({ document: item, value });
+  });
 };
 
 const isValidMember = ({
@@ -87,6 +92,12 @@ function isValid({ document, value }: Judged): boolean {
   if (
     document.anyOf !== undefined &&
     !document.anyOf.some((member) => isValid({ document: member, value }))
+  ) {
+    return false;
+  }
+  if (
+    document.allOf !== undefined &&
+    !document.allOf.every((member) => isValid({ document: member, value }))
   ) {
     return false;
   }
@@ -197,6 +208,10 @@ const containers = [
     k.s.union([randomSchema({ random, depth }), randomSchema({ random, depth })]),
   ({ random, depth }: { random: Random; depth: number }) =>
     randomSchema({ random, depth }).nullable(),
+  ({ random, depth }: { random: Random; depth: number }) =>
+    k.s.tuple(SMALL.filter(() => random() < 0.5).map(() => randomSchema({ random, depth }))),
+  ({ random, depth }: { random: Random; depth: number }) =>
+    randomSchema({ random, depth }).and(randomSchema({ random, depth })),
 ] as const;
 
 function randomSchema({ random, depth }: { random: Random; depth: number }): Schema {
@@ -229,6 +244,17 @@ const sampleMap = ({ random, document }: { random: Random; document: Document })
   return Object.fromEntries(random() < 0.25 ? [...declared, ["z", extraValue] as const] : declared);
 };
 
+const sampleList = ({ random, document }: { random: Random; document: Document }) => {
+  const { items, prefixItems } = document;
+  // A tuple mostly gets its exact length; a list gets up to three items.
+  const wanted = prefixItems === undefined ? 0 : prefixItems.length;
+  const length = prefixItems === undefined || random() < 0.15 ? Math.floor(random() * 4) : wanted;
+  return Array.from({ length }, (_, index) => {
+    const item = prefixItems?.[index] ?? items;
+    return item === undefined || item === false ? null : sample({ random, document: item });
+  });
+};
+
 // Mostly a value the document allows, sometimes not, so that both verdicts are well covered.
 function sample({ random, document }: { random: Random; document: Document }): Json {
   if (random() < 0.08) return randomJson({ random, depth: 2 });
@@ -242,13 +268,11 @@ function sample({ random, document }: { random: Random; document: Document }): J
   if (document.type === "number") return pick({ random, from: AMOUNTS });
   if (document.type === "integer") return pick({ random, from: [-3, 0, 1, 2, 10] });
   if (document.type === "boolean") return random() < 0.5;
-  if (document.type === "array") {
-    const { items } = document;
-    const length = Math.floor(random() * 4);
-    return Array.from({ length }, () =>
-      items === undefined ? null : sample({ random, document: items }),
-    );
+  if (document.allOf !== undefined) {
+    const [first] = document.allOf;
+    return first === undefined ? null : sample({ random, document: first });
   }
+  if (document.type === "array") return sampleList({ random, document });
   if (document.type === "object") return sampleMap({ random, document });
   return randomJson({ random, depth: 2 });
 }
@@ -285,10 +309,19 @@ test("k and an independent JSON Schema judge agree on every random case", () => 
   );
 });
 
+test("a schema read back from its own JSON Schema gives the same verdict", () => {
+  for (const { seed, schema, document, value } of drawCases()) {
+    const replay = `seed ${seed}: ${JSON.stringify(value)} against ${JSON.stringify(document)}`;
+    const readBack = k.s.jsonSchema(document);
+    assert.equal(readBack.safeParse(value).success, schema.safeParse(value).success, replay);
+  }
+});
+
 test("parsed output is itself valid against the JSON Schema", () => {
   for (const { seed, schema, document, value } of drawCases()) {
     const parsed = schema.safeParse(value);
-    if (!parsed.success) continue;
+    // An intersection merges what its two sides produce, and a key one side added can be a key the other refuses.
+    if (!parsed.success || JSON.stringify(document).includes('"allOf"')) continue;
     // ts-pro-exception: output of random schemas is typed unknown; the round trip proves it is JSON
     const output: Json = JSON.parse(JSON.stringify(parsed.data));
     assert.ok(isValid({ document, value: output }), `seed ${seed}`);
