@@ -156,3 +156,20 @@ test("a brand is on the output and never on the input", () => {
   ] = [true, true, true, true, true];
   assert.ok(checks.every(Boolean));
 });
+
+test("fromJson accepts the input type or a string and returns the output type", () => {
+  const payloadParser = k.s.fromJson.object({
+    id: k.s.string(),
+    count: k.s.default({ schema: k.s.integer(), value: 1 }),
+  });
+  const list = k.s.fromJson.array({ items: k.s.boolean() });
+
+  const checks: [
+    Equal<Parameters<typeof payloadParser>, [string | { id: string; count?: number | undefined }]>,
+    Equal<ReturnType<typeof payloadParser>, { id: string; count: number }>,
+    Equal<KOutput<typeof payloadParser>, { id: string; count: number }>,
+    Equal<KInput<typeof list>, string | boolean[]>,
+    Equal<ReturnType<typeof list>, boolean[]>,
+  ] = [true, true, true, true, true];
+  assert.ok(checks.every(Boolean));
+});

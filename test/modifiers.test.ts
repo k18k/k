@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { k } from "../src/k.ts";
+import { k, KError } from "../src/k.ts";
 import { issuesOf } from "./issues.ts";
 
 test("optional accepts undefined and nothing else extra", () => {
@@ -218,4 +218,63 @@ test("brand changes the type only", () => {
   );
   assert.deepEqual(issuesOf({ schema: userId, input: "not-a-uuid" }), ["format"]);
   assert.deepEqual(userId.jsonSchema, { type: "string", format: "uuid" });
+});
+
+test("fromJson takes the value or its JSON text, and is called directly", () => {
+  const payloadParser = k.s.fromJson.object({
+    id: k.s.string(),
+    count: k.s.default({ schema: k.s.integer(), value: 1 }),
+  });
+  assert.deepEqual(payloadParser({ id: "abc" }), { id: "abc", count: 1 });
+  assert.deepEqual(payloadParser('{"id":"def","count":2}'), { id: "def", count: 2 });
+  assert.deepEqual(payloadParser.parse('{"id":"def"}'), { id: "def", count: 1 });
+  assert.equal(payloadParser.safeParse('{"id":1}').success, false);
+});
+
+test("fromJson reports text that is not JSON, and JSON of the wrong shape", () => {
+  const schema = k.s.fromJson.object({ id: k.s.string() });
+  assert.deepEqual(issuesOf({ schema, input: "{id: 1}" }), ["contentMediaType"]);
+  assert.deepEqual(issuesOf({ schema, input: "" }), ["contentMediaType"]);
+  assert.deepEqual(issuesOf({ schema, input: '{"id":1,"more":true}' }), [
+    "more.additionalProperties",
+    "id.type",
+  ]);
+  assert.deepEqual(issuesOf({ schema, input: '"text"' }), ["type"]);
+  assert.deepEqual(issuesOf({ schema, input: "null" }), ["type"]);
+  assert.deepEqual(issuesOf({ schema, input: 5 }), ["type"]);
+  assert.throws(() => schema("{"), KError);
+});
+
+test("fromJson covers the other containers and nests inside objects", () => {
+  assert.deepEqual(k.s.fromJson.array({ items: k.s.integer(), maxItems: 2 })("[1,2]"), [1, 2]);
+  assert.deepEqual(k.s.fromJson.record(k.s.boolean())('{"a":true}'), { a: true });
+  assert.deepEqual(k.s.fromJson.looseObject({ a: k.s.integer() })('{"a":1,"b":2}'), { a: 1 });
+  assert.deepEqual(
+    issuesOf({ schema: k.s.fromJson.array({ items: k.s.integer() }), input: "[1,2.5]" }),
+    ["1.type"],
+  );
+
+  const event = k.s.object({
+    kind: k.s.string(),
+    payload: k.s.fromJson.object({ id: k.s.string() }),
+  });
+  assert.deepEqual(event.parse({ kind: "a", payload: '{"id":"x"}' }), {
+    kind: "a",
+    payload: { id: "x" },
+  });
+  assert.deepEqual(issuesOf({ schema: event, input: { kind: "a", payload: "{}" } }), [
+    "payload.id.required",
+  ]);
+});
+
+test("fromJson describes both forms in its JSON Schema", () => {
+  const inner = {
+    type: "object",
+    properties: { id: { type: "string" } },
+    required: ["id"],
+    additionalProperties: false,
+  };
+  assert.deepEqual(k.s.fromJson.object({ id: k.s.string() }).jsonSchema, {
+    anyOf: [inner, { type: "string", contentMediaType: "application/json", contentSchema: inner }],
+  });
 });

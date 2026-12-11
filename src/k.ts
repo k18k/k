@@ -39,11 +39,16 @@ type Keywords = {
   required?: string[];
   additionalProperties?: false | JsonSchema;
   anyOf?: JsonSchema[];
+  contentMediaType?: "application/json";
+  contentSchema?: JsonSchema;
 };
 
 type Key = string | number;
 
-type Issue = { path: Key[]; keyword: Exclude<keyof Keywords, "items" | "properties"> };
+type Issue = {
+  path: Key[];
+  keyword: Exclude<keyof Keywords, "items" | "properties" | "contentSchema">;
+};
 
 type Outcome<T> = { issues: Issue[] } | { value: T };
 
@@ -192,10 +197,12 @@ const custom = <T>({
     validate: (input) => (is(input) ? { value: input } : failure("type")),
   });
 
-const array = <Output, Input>({
-  items,
-  ...options
-}: { items: KSchema<Output, Input> } & Pick<Keywords, "minItems" | "maxItems">) =>
+type ArrayOptions<Output, Input> = { items: KSchema<Output, Input> } & Pick<
+  Keywords,
+  "minItems" | "maxItems"
+>;
+
+const array = <Output, Input>({ items, ...options }: ArrayOptions<Output, Input>) =>
   createSchema<Output[], Input[]>({
     jsonSchema: { type: "array", items: items.jsonSchema, ...options } satisfies Keywords,
     validate: (input) => {
@@ -414,6 +421,40 @@ const brand = <Output, Input, const Brand extends string>(options: {
     to: (value) => value as Output & { readonly brand: Brand },
   });
 
+const parseJson = (text: string) => {
+  try {
+    const value: unknown = JSON.parse(text);
+    return { value };
+  } catch {
+    return failure("contentMediaType");
+  }
+};
+
+// The result is the schema and, called directly, its parse: it takes the value or its JSON text.
+const acceptJson = <Output, Input>(schema: KSchema<Output, Input>) => {
+  const accepting = createSchema<Output, Input | string>({
+    jsonSchema: {
+      anyOf: [
+        schema.jsonSchema,
+        { type: "string", contentMediaType: "application/json", contentSchema: schema.jsonSchema },
+      ],
+    } satisfies Keywords,
+    validate: (input) => {
+      if (typeof input !== "string") return schema.validate(input);
+      const parsed = parseJson(input);
+      return "issues" in parsed ? parsed : schema.validate(parsed.value);
+    },
+  });
+  return Object.assign((input: Input | string) => accepting.parse(input), accepting);
+};
+
+const fromJson = {
+  object: <S extends Shape>(shape: S) => acceptJson(object(shape)),
+  looseObject: <S extends Shape>(shape: S) => acceptJson(looseObject(shape)),
+  array: <Output, Input>(options: ArrayOptions<Output, Input>) => acceptJson(array(options)),
+  record: <Output, Input>(values: KSchema<Output, Input>) => acceptJson(record(values)),
+};
+
 const kFunction = <S extends Shape>(shape: S) => {
   const schema = object(shape);
   return <Result>(fn: (input: ObjectOutput<S>) => Result) =>
@@ -452,6 +493,7 @@ export const k = {
     transform,
     pipe,
     brand,
+    fromJson,
   },
   f: kFunction,
   af: kAsyncFunction,

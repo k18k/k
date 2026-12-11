@@ -2,7 +2,7 @@
 
 A tiny schema validator that emits JSON Schema, and functions that validate their own input, both when you compile and when you run.
 
-- **Small.** One source file, 2.6 kB gzipped, zero dependencies.
+- **Small.** One source file, 2.8 kB gzipped, zero dependencies.
 - **JSON Schema native.** Every schema is also a plain JSON Schema object, and its options are JSON Schema keywords.
 - **Declare once.** A function's input is written one time; its TypeScript type and its runtime check both come from that.
 - **Standard Schema.** Every schema implements [Standard Schema](https://standardschema.dev), so frameworks built on it (oRPC, tRPC, Hono, TanStack Form and others) accept a k schema as is and type their handlers from it.
@@ -175,6 +175,20 @@ const theme = k.s.union([
 ]);
 ```
 
+### JSON text: `k.s.fromJson`
+
+`k.s.fromJson` builds a schema that takes a value or the JSON text of that value, for payloads that arrive either way: a queue message, a form field, a webhook body. The result is also a function, so you call it directly:
+
+```ts
+const payloadParser = k.s.fromJson.object({ id: k.s.string() });
+
+payloadParser({ id: "abc" }); // { id: "abc" }
+payloadParser('{"id":"def"}'); // { id: "def" }
+payloadParser("{not json"); // throws a KError: contentMediaType
+```
+
+It exists for the containers: `k.s.fromJson.object`, `.looseObject`, `.array` and `.record`, each taking what the plain builder takes. Everything a schema has is there too (`payloadParser.safeParse`, `.jsonSchema`), and it can sit inside another schema, for a key that holds JSON text.
+
 ### What a schema gives you
 
 | Member                    | What it is                                                                        |
@@ -250,7 +264,7 @@ JSON.stringify(config.jsonSchema, null, 2);
 
 The JSON Schema describes the input a schema accepts: a JSON value passes `parse` if and only if it is valid against `jsonSchema`. The tests check this on thousands of random schemas and values against an independent JSON Schema reader. Three things step outside that guarantee, because JSON Schema cannot express them or the reader does not check them: the second half of a `pipe`, the guard of a `custom` type, and `format`.
 
-`k.s.nullable` and `k.s.union` are written as `anyOf`, `k.s.record` as `additionalProperties`, and `k.s.default` adds the `default` keyword.
+`k.s.nullable` and `k.s.union` are written as `anyOf`, `k.s.record` as `additionalProperties`, and `k.s.default` adds the `default` keyword. A `fromJson` schema is an `anyOf` of the value and a string with `contentMediaType` and `contentSchema`.
 
 k only writes JSON Schema; it does not read an existing JSON Schema document into a k schema.
 
@@ -294,6 +308,7 @@ An issue is where the value sits and which JSON Schema keyword it failed. `path`
 | `maximum`              | The number is too large                                             |
 | `minItems`             | The array is too short                                              |
 | `maxItems`             | The array is too long                                               |
+| `contentMediaType`     | The text given to a `fromJson` schema is not JSON                   |
 
 Issues hold codes, not sentences, so you can map them to messages in any language.
 
