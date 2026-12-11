@@ -113,9 +113,6 @@ type Random = ReturnType<typeof createRandom>;
 const pick = <T>({ random, from }: { random: Random; from: readonly [T, ...T[]] }) =>
   from[Math.floor(random() * from.length)] ?? from[0];
 
-const maybe = <T>({ random, value }: { random: Random; value: T }) =>
-  random() < 0.5 ? value : undefined;
-
 const TEXTS = ["", "a", "ab", "abc", "abcdef", "A1", "12", "😀😀", "ż", "a b"] as const;
 const AMOUNTS = [-3, -1.5, 0, 0.5, 1, 2, 3.25, 10] as const;
 const PATTERNS = ["^[a-z]*$", "\\d", "^.{2}$", "\\p{L}"] as const;
@@ -124,20 +121,43 @@ const SMALL = [0, 1, 2, 3] as const;
 
 type Schema = KSchema<unknown, unknown>;
 
+// Applies each step or skips it, so every combination of constraints gets drawn.
+const applySome = <S>({
+  random,
+  schema,
+  steps,
+}: {
+  random: Random;
+  schema: S;
+  steps: ((schema: S) => S)[];
+}) => steps.reduce((current, step) => (random() < 0.5 ? step(current) : current), schema);
+
 const leaves = [
   (random: Random) =>
-    k.s.string({
-      minLength: maybe({ random, value: pick({ random, from: SMALL }) }),
-      maxLength: maybe({ random, value: pick({ random, from: [2, 3, 5] }) }),
-      pattern: maybe({ random, value: pick({ random, from: PATTERNS }) }),
+    applySome({
+      random,
+      schema: k.s.string(),
+      steps: [
+        (schema) => schema.min(pick({ random, from: SMALL })),
+        (schema) => schema.max(pick({ random, from: [2, 3, 5] })),
+        (schema) => schema.pattern(pick({ random, from: PATTERNS })),
+      ],
     }),
   (random: Random) =>
-    k.s.number({
-      minimum: maybe({ random, value: pick({ random, from: [-2, 0, 1] }) }),
-      maximum: maybe({ random, value: pick({ random, from: [1, 2, 5] }) }),
+    applySome({
+      random,
+      schema: k.s.number(),
+      steps: [
+        (schema) => schema.min(pick({ random, from: [-2, 0, 1] })),
+        (schema) => schema.max(pick({ random, from: [1, 2, 5] })),
+      ],
     }),
   (random: Random) =>
-    k.s.integer({ minimum: maybe({ random, value: pick({ random, from: [-2, 0, 1] }) }) }),
+    applySome({
+      random,
+      schema: k.s.integer(),
+      steps: [(schema) => schema.min(pick({ random, from: [-2, 0, 1] }))],
+    }),
   () => k.s.boolean(),
   (random: Random) => k.s.enum(["a", 1, true, null].filter(() => random() < 0.6)),
   () => k.s.unknown(),
@@ -147,12 +167,7 @@ const randomKey = ({ random, depth }: { random: Random; depth: number }) => {
   const schema = randomSchema({ random, depth });
   const wrap = pick({
     random,
-    from: [
-      () => schema,
-      () => schema,
-      () => k.s.optional(schema),
-      () => k.s.default({ schema: k.s.boolean(), value: true }),
-    ],
+    from: [() => schema, () => schema, () => schema.optional(), () => k.s.boolean().default(true)],
   });
   return wrap();
 };
@@ -164,10 +179,13 @@ const randomShape = ({ random, depth }: { random: Random; depth: number }) =>
 
 const containers = [
   ({ random, depth }: { random: Random; depth: number }) =>
-    k.s.array({
-      items: randomSchema({ random, depth }),
-      minItems: maybe({ random, value: pick({ random, from: [1, 2] }) }),
-      maxItems: maybe({ random, value: pick({ random, from: [2, 3] }) }),
+    applySome({
+      random,
+      schema: k.s.array(randomSchema({ random, depth })),
+      steps: [
+        (schema) => schema.min(pick({ random, from: [1, 2] })),
+        (schema) => schema.max(pick({ random, from: [2, 3] })),
+      ],
     }),
   ({ random, depth }: { random: Random; depth: number }) =>
     k.s.object(randomShape({ random, depth })),
@@ -178,7 +196,7 @@ const containers = [
   ({ random, depth }: { random: Random; depth: number }) =>
     k.s.union([randomSchema({ random, depth }), randomSchema({ random, depth })]),
   ({ random, depth }: { random: Random; depth: number }) =>
-    k.s.nullable(randomSchema({ random, depth })),
+    randomSchema({ random, depth }).nullable(),
 ] as const;
 
 function randomSchema({ random, depth }: { random: Random; depth: number }): Schema {

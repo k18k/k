@@ -63,41 +63,104 @@ export class KError extends Error {
   }
 }
 
+export type KSchema<Output, Input = Output> = {
+  jsonSchema: JsonSchema;
+  validate: (input: unknown) => Outcome<Output>;
+  parse: (input: unknown) => Output;
+  safeParse: (
+    input: unknown,
+  ) => { success: true; data: Output } | { success: false; error: KError };
+  "~standard": {
+    version: 1;
+    vendor: "k";
+    validate: (
+      input: unknown,
+    ) => { value: Output } | { issues: { path: Key[]; message: string }[] };
+    types: { input: Input; output: Output } | undefined;
+  };
+  optional(): KSchema<Output | undefined, Input | undefined>;
+  nullable(): KSchema<Output | null, Input | null>;
+  default(value: Output): KSchema<Output, Input | undefined>;
+  transform<Result>(to: (value: Output) => Result): KSchema<Result, Input>;
+  pipe<Next>(next: KSchema<Next, unknown>): KSchema<Next, Input>;
+  brand<const Brand extends string>(
+    brand: Brand,
+  ): KSchema<Output & { readonly brand: Brand }, Input>;
+};
+
+type Definition<Output> = {
+  jsonSchema: JsonSchema;
+  validate: (input: unknown) => Outcome<Output>;
+};
+
+// ts-pro-exception: a schema's methods return schemas, and inference cannot resolve a type that refers to itself
 const createSchema = <Output, Input = Output>({
   jsonSchema,
   validate,
-}: {
-  jsonSchema: JsonSchema;
-  validate: (input: unknown) => Outcome<Output>;
-}) => ({
+}: Definition<Output>): KSchema<Output, Input> => ({
   jsonSchema,
   validate,
-  safeParse: (input: unknown) => {
-    const outcome = validate(input);
-    return "issues" in outcome
-      ? { success: false as const, error: new KError(outcome) }
-      : { success: true as const, data: outcome.value };
-  },
-  parse: (input: unknown) => {
+  parse: (input) => {
     const outcome = validate(input);
     if ("issues" in outcome) throw new KError(outcome);
     return outcome.value;
   },
+  safeParse: (input) => {
+    const outcome = validate(input);
+    return "issues" in outcome
+      ? { success: false, error: new KError(outcome) }
+      : { success: true, data: outcome.value };
+  },
   // Standard Schema (https://standardschema.dev), so that libraries built on it accept a k schema.
   "~standard": {
-    version: 1 as const,
+    version: 1,
     vendor: "k",
-    validate: (input: unknown) => {
+    validate: (input) => {
       const outcome = validate(input);
       if (!("issues" in outcome)) return outcome;
       return { issues: outcome.issues.map(({ path, keyword }) => ({ path, message: keyword })) };
     },
     // Never set: it only carries the two types for inference.
-    types: undefined as { input: Input; output: Output } | undefined,
+    types: undefined,
   },
+  optional: () =>
+    createSchema<Output | undefined, Input | undefined>({
+      jsonSchema,
+      validate: (input) => (input === undefined ? { value: undefined } : validate(input)),
+    }),
+  nullable: () =>
+    createSchema<Output | null, Input | null>({
+      jsonSchema: { anyOf: [jsonSchema, { enum: [null] }] } satisfies Keywords,
+      validate: (input) => (input === null ? { value: null } : validate(input)),
+    }),
+  default: (value) =>
+    createSchema({
+      jsonSchema: { ...jsonSchema, default: value },
+      validate: (input) => (input === undefined ? { value } : validate(input)),
+    }),
+  transform: (to) =>
+    createSchema({
+      jsonSchema,
+      validate: (input) => {
+        const outcome = validate(input);
+        return "issues" in outcome ? outcome : { value: to(outcome.value) };
+      },
+    }),
+  pipe: (next) =>
+    createSchema({
+      jsonSchema,
+      validate: (input) => {
+        const outcome = validate(input);
+        return "issues" in outcome ? outcome : next.validate(outcome.value);
+      },
+    }),
+  // The brand exists only in the type: values of the same primitive can no longer be mixed up.
+  brand: <const Brand extends string>() =>
+    createSchema({
+      jsonSchema,
+      validate: (input) => validate(input) as Outcome<Output & { readonly brand: Brand }>,
+    }),
 });
-
-export type KSchema<Output, Input = Output> = ReturnType<typeof createSchema<Output, Input>>;
 
 type AnySchema = KSchema<unknown, unknown>;
 
@@ -128,44 +191,79 @@ const collectChildren = <T>(children: [Key, Outcome<T>][]) => ({
   ),
 });
 
-const string = (options: Pick<Keywords, "minLength" | "maxLength" | "pattern" | "format"> = {}) => {
-  const pattern = options.pattern === undefined ? undefined : new RegExp(options.pattern, "u");
-  const isFormat = options.format === undefined ? undefined : formats[options.format];
-  return createSchema<string>({
-    jsonSchema: { type: "string", ...options } satisfies Keywords,
+type StringKeywords = Pick<Keywords, "minLength" | "maxLength" | "pattern" | "format">;
+
+type KString = KSchema<string> & {
+  min(minLength: number): KString;
+  max(maxLength: number): KString;
+  pattern(pattern: string): KString;
+  format(format: keyof typeof formats): KString;
+};
+
+// ts-pro-exception: a string's methods return strings, and inference cannot resolve a type that refers to itself
+const buildString = (keywords: StringKeywords): KString => {
+  const pattern = keywords.pattern === undefined ? undefined : new RegExp(keywords.pattern, "u");
+  const isFormat = keywords.format === undefined ? undefined : formats[keywords.format];
+  const schema = createSchema<string>({
+    jsonSchema: { type: "string", ...keywords } satisfies Keywords,
     validate: (input) => {
       if (typeof input !== "string") return failure("type");
       // JSON Schema counts code points, not UTF-16 units.
       const length = [...input].length;
       const issues = brokenRules([
-        ["minLength", length < (options.minLength ?? 0)],
-        ["maxLength", length > (options.maxLength ?? Infinity)],
+        ["minLength", length < (keywords.minLength ?? 0)],
+        ["maxLength", length > (keywords.maxLength ?? Infinity)],
         ["pattern", pattern !== undefined && !pattern.test(input)],
         ["format", isFormat !== undefined && !isFormat(input)],
       ]);
       return settle({ issues, value: input });
     },
   });
+  return {
+    ...schema,
+    min: (minLength) => buildString({ ...keywords, minLength }),
+    max: (maxLength) => buildString({ ...keywords, maxLength }),
+    pattern: (source) => buildString({ ...keywords, pattern: source }),
+    format: (format) => buildString({ ...keywords, format }),
+  };
 };
 
-const numeric =
-  ({ type, isType }: { type: "number" | "integer"; isType: (input: unknown) => boolean }) =>
-  (options: Pick<Keywords, "minimum" | "maximum"> = {}) =>
-    createSchema<number>({
-      jsonSchema: { type, ...options } satisfies Keywords,
+const string = () => buildString({});
+
+type NumberKeywords = Pick<Keywords, "type" | "minimum" | "maximum">;
+
+type KNumber = KSchema<number> & {
+  min(minimum: number): KNumber;
+  max(maximum: number): KNumber;
+};
+
+const numeric = (isType: (input: unknown) => boolean) => {
+  // ts-pro-exception: a number's methods return numbers, and inference cannot resolve a type that refers to itself
+  const build = (keywords: NumberKeywords): KNumber => ({
+    ...createSchema<number>({
+      jsonSchema: keywords,
       validate: (input) => {
         if (typeof input !== "number" || !isType(input)) return failure("type");
         const issues = brokenRules([
-          ["minimum", input < (options.minimum ?? -Infinity)],
-          ["maximum", input > (options.maximum ?? Infinity)],
+          ["minimum", input < (keywords.minimum ?? -Infinity)],
+          ["maximum", input > (keywords.maximum ?? Infinity)],
         ]);
         return settle({ issues, value: input });
       },
-    });
+    }),
+    min: (minimum) => build({ ...keywords, minimum }),
+    max: (maximum) => build({ ...keywords, maximum }),
+  });
+  return build;
+};
 
-const number = numeric({ type: "number", isType: Number.isFinite });
+const buildNumber = numeric(Number.isFinite);
 
-const integer = numeric({ type: "integer", isType: Number.isInteger });
+const number = () => buildNumber({ type: "number" });
+
+const buildInteger = numeric(Number.isInteger);
+
+const integer = () => buildInteger({ type: "integer" });
 
 const boolean = () =>
   createSchema<boolean>({
@@ -197,14 +295,21 @@ const custom = <T>({
     validate: (input) => (is(input) ? { value: input } : failure("type")),
   });
 
-type ArrayOptions<Output, Input> = { items: KSchema<Output, Input> } & Pick<
-  Keywords,
-  "minItems" | "maxItems"
->;
+type KArray<Output, Input> = KSchema<Output[], Input[]> & {
+  min(minItems: number): KArray<Output, Input>;
+  max(maxItems: number): KArray<Output, Input>;
+};
 
-const array = <Output, Input>({ items, ...options }: ArrayOptions<Output, Input>) =>
-  createSchema<Output[], Input[]>({
-    jsonSchema: { type: "array", items: items.jsonSchema, ...options } satisfies Keywords,
+// ts-pro-exception: an array's methods return arrays, and inference cannot resolve a type that refers to itself
+const buildArray = <Output, Input>({
+  items,
+  keywords,
+}: {
+  items: KSchema<Output, Input>;
+  keywords: Pick<Keywords, "minItems" | "maxItems">;
+}): KArray<Output, Input> => ({
+  ...createSchema<Output[], Input[]>({
+    jsonSchema: { type: "array", items: items.jsonSchema, ...keywords } satisfies Keywords,
     validate: (input) => {
       if (!Array.isArray(input)) return failure("type");
       // Array.from, not map: map would skip the holes of a sparse array.
@@ -212,15 +317,20 @@ const array = <Output, Input>({ items, ...options }: ArrayOptions<Output, Input>
         Array.from(input, (item: unknown, index) => [index, items.validate(item)]),
       );
       const issues = brokenRules([
-        ["minItems", input.length < (options.minItems ?? 0)],
-        ["maxItems", input.length > (options.maxItems ?? Infinity)],
+        ["minItems", input.length < (keywords.minItems ?? 0)],
+        ["maxItems", input.length > (keywords.maxItems ?? Infinity)],
       ]);
       return settle({
         issues: [...issues, ...children.issues],
         value: children.entries.map(([, value]) => value),
       });
     },
-  });
+  }),
+  min: (minItems) => buildArray({ items, keywords: { ...keywords, minItems } }),
+  max: (maxItems) => buildArray({ items, keywords: { ...keywords, maxItems } }),
+});
+
+const array = <Output, Input>(items: KSchema<Output, Input>) => buildArray({ items, keywords: {} });
 
 const isRecord = (input: unknown): input is Record<string, unknown> =>
   typeof input === "object" && input !== null && !Array.isArray(input);
@@ -274,35 +384,76 @@ type UnknownKeys = {
   findIssues: (unknownKeys: string[]) => Issue[];
 };
 
-const objectBuilder =
-  (unknownKeys: UnknownKeys) =>
-  <S extends Shape>(shape: S) => {
-    const entries = Object.entries(shape);
-    const required = entries.filter(([, schema]) => "issues" in schema.validate(undefined));
-    const properties = entries.map(([key, schema]) => [key, schema.jsonSchema]);
-    const schema = createSchema<ObjectOutput<S>, ObjectInput<S>>({
-      jsonSchema: {
-        type: "object",
-        properties: Object.fromEntries(properties),
-        required: required.map(([key]) => key),
-        ...unknownKeys.keywords,
-      } satisfies Keywords,
-      validate: (input) => {
-        if (!isRecord(input)) return failure("type");
-        const children = collectChildren<unknown>(
-          entries.map(([key, schema]) => [key, validateKey({ input, key, schema })]),
-        );
-        const unlisted = Object.keys(input).filter((key) => !Object.hasOwn(shape, key));
-        const present = children.entries.filter(([, value]) => value !== undefined);
-        return settle({
-          issues: [...unknownKeys.findIssues(unlisted), ...children.issues],
-          // The entries were validated key by key against the shape just above.
-          value: Object.fromEntries(present) as ObjectOutput<S>,
-        });
-      },
-    });
-    return { ...schema, shape, unknownKeys };
+type KObject<S extends Shape> = KSchema<ObjectOutput<S>, ObjectInput<S>> & {
+  shape: S;
+  pick<Key extends keyof S>(keys: readonly Key[]): KObject<Pick<S, Key>>;
+  omit<Key extends keyof S>(keys: readonly Key[]): KObject<Omit<S, Key>>;
+  extend<Extension extends Shape>(shape: Extension): KObject<Omit<S, keyof Extension> & Extension>;
+};
+
+const objectDefinition = <S extends Shape>({
+  shape,
+  unknownKeys,
+}: {
+  shape: S;
+  unknownKeys: UnknownKeys;
+}) => {
+  const entries = Object.entries(shape);
+  const required = entries.filter(([, schema]) => "issues" in schema.validate(undefined));
+  const properties = entries.map(([key, schema]) => [key, schema.jsonSchema]);
+  return {
+    jsonSchema: {
+      type: "object",
+      properties: Object.fromEntries(properties),
+      required: required.map(([key]) => key),
+      ...unknownKeys.keywords,
+    } satisfies Keywords,
+    validate: (input: unknown) => {
+      if (!isRecord(input)) return failure("type");
+      const children = collectChildren<unknown>(
+        entries.map(([key, schema]) => [key, validateKey({ input, key, schema })]),
+      );
+      const unlisted = Object.keys(input).filter((key) => !Object.hasOwn(shape, key));
+      const present = children.entries.filter(([, value]) => value !== undefined);
+      return settle({
+        issues: [...unknownKeys.findIssues(unlisted), ...children.issues],
+        // The entries were validated key by key against the shape just above.
+        value: Object.fromEntries(present) as ObjectOutput<S>,
+      });
+    },
   };
+};
+
+// pick, omit and extend keep the strictness of the object they derive from.
+const objectBuilder = (unknownKeys: UnknownKeys) => {
+  // ts-pro-exception: an object's methods return objects, and inference cannot resolve a type that refers to itself
+  const build = <S extends Shape>(shape: S): KObject<S> => {
+    const entries = Object.entries(shape);
+    return {
+      ...createSchema<ObjectOutput<S>, ObjectInput<S>>(objectDefinition({ shape, unknownKeys })),
+      shape,
+      // The casts say which keys of the shape the filter kept.
+      pick: <Key extends keyof S>(keys: readonly Key[]) =>
+        build(
+          Object.fromEntries(entries.filter(([key]) => keys.some((name) => name === key))) as Pick<
+            S,
+            Key
+          >,
+        ),
+      omit: <Key extends keyof S>(keys: readonly Key[]) =>
+        build(
+          Object.fromEntries(entries.filter(([key]) => !keys.some((name) => name === key))) as Omit<
+            S,
+            Key
+          >,
+        ),
+      // A key of the extension replaces the same key of the original, which `S & Extension` would not say.
+      extend: <Extension extends Shape>(extension: Extension) =>
+        build({ ...shape, ...extension } as Omit<S, keyof Extension> & Extension),
+    };
+  };
+  return build;
+};
 
 const object = objectBuilder({
   keywords: { additionalProperties: false },
@@ -311,44 +462,6 @@ const object = objectBuilder({
 });
 
 const looseObject = objectBuilder({ keywords: {}, findIssues: () => [] });
-
-type ObjectSchema<S extends Shape> = { shape: S; unknownKeys: UnknownKeys };
-
-// pick, omit and extend keep the strictness of the object they derive from.
-const pick = <S extends Shape, Key extends keyof S>({
-  schema,
-  keys,
-}: {
-  schema: ObjectSchema<S>;
-  keys: readonly Key[];
-}) => {
-  const kept = Object.entries(schema.shape).filter(([key]) => keys.some((name) => name === key));
-  // Exactly the listed keys of the shape were kept.
-  return objectBuilder(schema.unknownKeys)(Object.fromEntries(kept) as Pick<S, Key>);
-};
-
-const omit = <S extends Shape, Key extends keyof S>({
-  schema,
-  keys,
-}: {
-  schema: ObjectSchema<S>;
-  keys: readonly Key[];
-}) => {
-  const kept = Object.entries(schema.shape).filter(([key]) => !keys.some((name) => name === key));
-  // Exactly the listed keys of the shape were left out.
-  return objectBuilder(schema.unknownKeys)(Object.fromEntries(kept) as Omit<S, Key>);
-};
-
-const extend = <S extends Shape, Extension extends Shape>({
-  schema,
-  shape,
-}: {
-  schema: ObjectSchema<S>;
-  shape: Extension;
-}) =>
-  // A key of the extension replaces the same key of the original, which a plain `S & Extension` would not say.
-  objectBuilder(schema.unknownKeys)({ ...schema.shape, ...shape } as Omit<S, keyof Extension> &
-    Extension);
 
 const union = <const Members extends readonly AnySchema[]>(members: Members) =>
   createSchema<KOutput<Members[number]>, KInput<Members[number]>>({
@@ -359,66 +472,6 @@ const union = <const Members extends readonly AnySchema[]>(members: Members) =>
       // Each member's outcome carries that member's output type; the union of them is the output.
       return (passed ?? failure("anyOf")) as Outcome<KOutput<Members[number]>>;
     },
-  });
-
-const nullable = <Schema extends AnySchema>(schema: Schema) => union([schema, enumeration([null])]);
-
-const optional = <Output, Input>(schema: KSchema<Output, Input>) =>
-  createSchema<Output | undefined, Input | undefined>({
-    jsonSchema: schema.jsonSchema,
-    validate: (input) => (input === undefined ? { value: undefined } : schema.validate(input)),
-  });
-
-const withDefault = <Output, Input>({
-  schema,
-  value,
-}: {
-  schema: KSchema<Output, Input>;
-  value: NoInfer<Output>;
-}) =>
-  createSchema<Output, Input | undefined>({
-    jsonSchema: { ...schema.jsonSchema, default: value },
-    validate: (input) => (input === undefined ? { value } : schema.validate(input)),
-  });
-
-const transform = <Output, Input, Result>({
-  schema,
-  to,
-}: {
-  schema: KSchema<Output, Input>;
-  to: (value: Output) => Result;
-}) =>
-  createSchema<Result, Input>({
-    jsonSchema: schema.jsonSchema,
-    validate: (input) => {
-      const outcome = schema.validate(input);
-      return "issues" in outcome ? outcome : { value: to(outcome.value) };
-    },
-  });
-
-const pipe = <Output, Middle, Input>({
-  from,
-  to,
-}: {
-  from: KSchema<Middle, Input>;
-  to: KSchema<Output, unknown>;
-}) =>
-  createSchema<Output, Input>({
-    jsonSchema: from.jsonSchema,
-    validate: (input) => {
-      const outcome = from.validate(input);
-      return "issues" in outcome ? outcome : to.validate(outcome.value);
-    },
-  });
-
-// The brand exists only in the type: values of the same primitive can no longer be mixed up.
-const brand = <Output, Input, const Brand extends string>(options: {
-  schema: KSchema<Output, Input>;
-  brand: Brand;
-}) =>
-  transform({
-    schema: options.schema,
-    to: (value) => value as Output & { readonly brand: Brand },
   });
 
 const parseJson = (text: string) => {
@@ -451,7 +504,7 @@ const acceptJson = <Output, Input>(schema: KSchema<Output, Input>) => {
 const fromJson = {
   object: <S extends Shape>(shape: S) => acceptJson(object(shape)),
   looseObject: <S extends Shape>(shape: S) => acceptJson(looseObject(shape)),
-  array: <Output, Input>(options: ArrayOptions<Output, Input>) => acceptJson(array(options)),
+  array: <Output, Input>(items: KSchema<Output, Input>) => acceptJson(array(items)),
   record: <Output, Input>(values: KSchema<Output, Input>) => acceptJson(record(values)),
 };
 
@@ -483,16 +536,7 @@ export const k = {
     record,
     object,
     looseObject,
-    pick,
-    omit,
-    extend,
     union,
-    nullable,
-    optional,
-    default: withDefault,
-    transform,
-    pipe,
-    brand,
     fromJson,
   },
   f: kFunction,

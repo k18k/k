@@ -11,8 +11,8 @@ A tiny schema validator that emits JSON Schema, and functions that validate thei
 import { k } from "@k18k/k";
 
 const createIngress = k.f({
-  port: k.s.integer({ minimum: 1, maximum: 65535 }),
-  host: k.s.default({ schema: k.s.string(), value: "localhost" }),
+  port: k.s.integer().min(1).max(65535),
+  host: k.s.string().default("localhost"),
 })(({ port, host }) => `${host}:${port}`);
 
 createIngress({ port: 400 }); // "localhost:400"
@@ -63,10 +63,10 @@ A schema describes a value. It checks an unknown value against that description 
 import { k, type KOutput } from "@k18k/k";
 
 const config = k.s.object({
-  port: k.s.integer({ minimum: 1, maximum: 65535 }),
-  host: k.s.string({ minLength: 1 }),
+  port: k.s.integer().min(1).max(65535),
+  host: k.s.string().min(1),
   mode: k.s.enum(["http", "tcp"]),
-  tags: k.s.optional(k.s.array({ items: k.s.string() })),
+  tags: k.s.array(k.s.string()).optional(),
 });
 
 type Config = KOutput<typeof config>;
@@ -98,13 +98,13 @@ The options are JSON Schema keywords and mean what JSON Schema says they mean:
 
 ### Containers
 
-| Builder                                    | Accepts                                                     |
-| ------------------------------------------ | ----------------------------------------------------------- |
-| `k.s.array({ items, minItems, maxItems })` | an array whose every item matches `items`                   |
-| `k.s.object(shape)`                        | an object with exactly the keys of `shape`                  |
-| `k.s.looseObject(shape)`                   | an object with the keys of `shape`; other keys are dropped  |
-| `k.s.record(values)`                       | an object with any keys, whose every value matches `values` |
-| `k.s.union([first, second])`               | what any member accepts; the first member that accepts wins |
+| Builder                                        | Accepts                                                     |
+| ---------------------------------------------- | ----------------------------------------------------------- |
+| `k.s.array(items).min(minItems).max(maxItems)` | an array whose every item matches `items`                   |
+| `k.s.object(shape)`                            | an object with exactly the keys of `shape`                  |
+| `k.s.looseObject(shape)`                       | an object with the keys of `shape`; other keys are dropped  |
+| `k.s.record(values)`                           | an object with any keys, whose every value matches `values` |
+| `k.s.union([first, second])`                   | what any member accepts; the first member that accepts wins |
 
 A key is optional when its schema accepts `undefined`: wrap it in `k.s.optional` or `k.s.default`.
 
@@ -112,42 +112,39 @@ An object can be derived from another, so each fact about it is written once:
 
 ```ts
 const user = k.s.object({
-  id: k.s.string({ format: "uuid" }),
-  name: k.s.string({ minLength: 1 }),
-  email: k.s.string({ format: "email" }),
+  id: k.s.string().format("uuid"),
+  name: k.s.string().min(1),
+  email: k.s.string().format("email"),
 });
 
-const newUser = k.s.omit({ schema: user, keys: ["id"] });
-const userName = k.s.pick({ schema: user, keys: ["id", "name"] });
-const admin = k.s.extend({
-  schema: user,
-  shape: { permissions: k.s.array({ items: k.s.string() }) },
-});
+const newUser = user.omit(["id"]);
+const userName = user.pick(["id", "name"]);
+const admin = user.extend({ permissions: k.s.array(k.s.string()) });
 ```
 
-| Deriver                         | Result                                                               |
-| ------------------------------- | -------------------------------------------------------------------- |
-| `k.s.pick({ schema, keys })`    | an object with only the listed keys                                  |
-| `k.s.omit({ schema, keys })`    | an object without the listed keys                                    |
-| `k.s.extend({ schema, shape })` | an object with the keys of `shape` added; a repeated key is replaced |
+| Deriver                | Result                                                               |
+| ---------------------- | -------------------------------------------------------------------- |
+| `schema.pick(keys)`    | an object with only the listed keys                                  |
+| `schema.omit(keys)`    | an object without the listed keys                                    |
+| `schema.extend(shape)` | an object with the keys of `shape` added; a repeated key is replaced |
 
 A derived object stays strict or loose like the one it came from, and can be derived again. `schema.shape` holds the shape an object was built from.
 
 ### Wrappers
 
-| Wrapper                          | What it does                                               |
-| -------------------------------- | ---------------------------------------------------------- |
-| `k.s.optional(schema)`           | also accepts `undefined`                                   |
-| `k.s.nullable(schema)`           | also accepts `null`                                        |
-| `k.s.default({ schema, value })` | replaces `undefined` with `value`                          |
-| `k.s.transform({ schema, to })`  | validates with `schema`, then maps the value through `to`  |
-| `k.s.pipe({ from, to })`         | validates with `from`, then validates its output with `to` |
-| `k.s.brand({ schema, brand })`   | marks the output type with a brand; the value is unchanged |
+| Wrapper                 | What it does                                               |
+| ----------------------- | ---------------------------------------------------------- |
+| `schema.optional()`     | also accepts `undefined`                                   |
+| `schema.nullable()`     | also accepts `null`                                        |
+| `schema.default(value)` | replaces `undefined` with `value`                          |
+| `schema.transform(to)`  | validates with `schema`, then maps the value through `to`  |
+| `from.pipe(to)`         | validates with `from`, then validates its output with `to` |
+| `schema.brand(brand)`   | marks the output type with a brand; the value is unchanged |
 
 A brand keeps values of the same primitive from being mixed up. The parsed value gets a type that only this schema produces, while callers still pass a plain value in:
 
 ```ts
-const userId = k.s.brand({ schema: k.s.string({ format: "uuid" }), brand: "UserId" });
+const userId = k.s.string().format("uuid").brand("UserId");
 type UserId = KOutput<typeof userId>; // string & { readonly brand: "UserId" }
 
 const loadUser = k.f({ id: userId })(({ id }) => findUser(id)); // takes a string, hands on a UserId
@@ -157,21 +154,18 @@ const loadUser = k.f({ id: userId })(({ id }) => findUser(id)); // takes a strin
 
 ```ts
 // Trim, then validate what is left.
-const name = k.s.pipe({
-  from: k.s.transform({ schema: k.s.string(), to: (text) => text.trim() }),
-  to: k.s.string({ minLength: 1, maxLength: 80 }),
-});
+const name = k.s
+  .string()
+  .transform((text) => text.trim())
+  .pipe(k.s.string().min(1).max(80));
 
 // A number that arrives as text, such as an environment variable.
-const port = k.s.pipe({
-  from: k.s.transform({ schema: k.s.string(), to: Number }),
-  to: k.s.integer({ minimum: 1 }),
-});
+const port = k.s.string().transform(Number).pipe(k.s.integer().min(1));
 
 // A fallback for invalid input.
 const theme = k.s.union([
   k.s.enum(["light", "dark"]),
-  k.s.transform({ schema: k.s.unknown(), to: () => "light" as const }),
+  k.s.unknown().transform(() => "light" as const),
 ]);
 ```
 
@@ -216,9 +210,9 @@ result.data; // a Config
 
 ```ts
 const resize = k.f({
-  width: k.s.integer({ minimum: 1 }),
-  height: k.s.integer({ minimum: 1 }),
-  fit: k.s.default({ schema: k.s.enum(["cover", "contain"]), value: "cover" }),
+  width: k.s.integer().min(1),
+  height: k.s.integer().min(1),
+  fit: k.s.enum(["cover", "contain"]).default("cover"),
 })(({ width, height, fit }) => {
   // width: number, height: number, fit: "cover" | "contain"
 });
@@ -233,7 +227,7 @@ resize({ width: 0, height: 600 }); // compiles, throws a KError: width is below 
 `k.af` is the same for functions that return a promise. The difference is where invalid input surfaces: `k.af` rejects the returned promise, so one `await` or `.catch()` handles validation errors and the function's own errors alike. With `k.f`, an async function would throw at the call, before any promise exists.
 
 ```ts
-const loadUser = k.af({ id: k.s.string({ minLength: 1 }) })(async ({ id }) => {
+const loadUser = k.af({ id: k.s.string().min(1) })(async ({ id }) => {
   return database.users.find(id);
 });
 

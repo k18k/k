@@ -19,13 +19,13 @@ const order = k.s.object({
   price: k.s.number(),
   paid: k.s.boolean(),
   status: k.s.enum(["open", "shipped", 404, null]),
-  note: k.s.optional(k.s.string()),
-  customerId: k.s.nullable(k.s.string()),
-  currency: k.s.default({ schema: k.s.enum(["EUR", "USD"]), value: "EUR" }),
-  lines: k.s.array({ items: k.s.object({ sku: k.s.string() }) }),
+  note: k.s.string().optional(),
+  customerId: k.s.string().nullable(),
+  currency: k.s.enum(["EUR", "USD"]).default("EUR"),
+  lines: k.s.array(k.s.object({ sku: k.s.string() })),
   labels: k.s.record(k.s.boolean()),
   meta: k.s.unknown(),
-  total: k.s.transform({ schema: k.s.string(), to: Number }),
+  total: k.s.string().transform(Number),
   source: k.s.union([k.s.enum(["web"]), k.s.integer()]),
 });
 
@@ -74,10 +74,11 @@ test("an object's input type differs where a default or a transform applies", ()
 });
 
 test("wrappers compose their types", () => {
-  const trimmed = k.s.pipe({
-    from: k.s.transform({ schema: k.s.optional(k.s.string()), to: (text) => text?.length }),
-    to: k.s.integer(),
-  });
+  const trimmed = k.s
+    .string()
+    .optional()
+    .transform((text) => text?.length)
+    .pipe(k.s.integer());
   const checks: [
     Equal<KOutput<typeof trimmed>, number>,
     Equal<KInput<typeof trimmed>, string | undefined>,
@@ -98,8 +99,8 @@ test("safeParse narrows on success", () => {
 
 test("k.f takes the input type and passes the output type on", () => {
   const createOrder = k.f({
-    quantity: k.s.default({ schema: k.s.integer(), value: 1 }),
-    note: k.s.optional(k.s.string()),
+    quantity: k.s.integer().default(1),
+    note: k.s.string().optional(),
   })((input) => input);
   const load = k.af({ id: orderId })(async ({ id }) => id.length);
 
@@ -125,11 +126,11 @@ test("pick, omit and extend derive the object's type", () => {
   const user = k.s.object({
     id: k.s.string(),
     name: k.s.string(),
-    age: k.s.optional(k.s.integer()),
+    age: k.s.integer().optional(),
   });
-  const picked = k.s.pick({ schema: user, keys: ["id", "age"] });
-  const omitted = k.s.omit({ schema: user, keys: ["age"] });
-  const extended = k.s.extend({ schema: user, shape: { id: k.s.integer(), admin: k.s.boolean() } });
+  const picked = user.pick(["id", "age"]);
+  const omitted = user.omit(["age"]);
+  const extended = user.extend({ id: k.s.integer(), admin: k.s.boolean() });
 
   const checks: [
     Equal<KOutput<typeof picked>, { id: string; age?: number | undefined }>,
@@ -143,8 +144,8 @@ test("pick, omit and extend derive the object's type", () => {
 });
 
 test("a brand is on the output and never on the input", () => {
-  const userId = k.s.brand({ schema: k.s.string(), brand: "UserId" });
-  const orderId = k.s.brand({ schema: k.s.string(), brand: "OrderId" });
+  const userId = k.s.string().brand("UserId");
+  const orderId = k.s.string().brand("OrderId");
   const load = k.f({ id: userId })(({ id }) => id);
 
   const checks: [
@@ -160,9 +161,9 @@ test("a brand is on the output and never on the input", () => {
 test("fromJson accepts the input type or a string and returns the output type", () => {
   const payloadParser = k.s.fromJson.object({
     id: k.s.string(),
-    count: k.s.default({ schema: k.s.integer(), value: 1 }),
+    count: k.s.integer().default(1),
   });
-  const list = k.s.fromJson.array({ items: k.s.boolean() });
+  const list = k.s.fromJson.array(k.s.boolean());
 
   const checks: [
     Equal<Parameters<typeof payloadParser>, [string | { id: string; count?: number | undefined }]>,

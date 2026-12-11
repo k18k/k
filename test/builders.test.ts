@@ -22,7 +22,7 @@ const cases = [
   },
   {
     name: "string length counts code points, not UTF-16 units",
-    schema: k.s.string({ minLength: 2, maxLength: 3 }),
+    schema: k.s.string().min(2).max(3),
     valid: ["ab", "abc", "😀😀", "😀😀😀"],
     invalid: [
       ["a", ["minLength"]],
@@ -33,7 +33,7 @@ const cases = [
   },
   {
     name: "string pattern is unanchored and Unicode aware",
-    schema: k.s.string({ pattern: "\\p{Lu}" }),
+    schema: k.s.string().pattern("\\p{Lu}"),
     valid: ["A", "abcŻ", "xAx"],
     invalid: [
       ["abc", ["pattern"]],
@@ -42,13 +42,13 @@ const cases = [
   },
   {
     name: "string reports every broken rule",
-    schema: k.s.string({ minLength: 3, pattern: "^[a-z]+$", format: "email" }),
+    schema: k.s.string().min(3).pattern("^[a-z]+$").format("email"),
     valid: [],
     invalid: [["A", ["minLength", "pattern", "format"]]],
   },
   {
     name: "format email",
-    schema: k.s.string({ format: "email" }),
+    schema: k.s.string().format("email"),
     valid: ["a@b.co", "first.last+tag@sub.example.org", "o'neil@example.com"],
     invalid: [
       ["", ["format"]],
@@ -62,7 +62,7 @@ const cases = [
   },
   {
     name: "format uri",
-    schema: k.s.string({ format: "uri" }),
+    schema: k.s.string().format("uri"),
     valid: ["https://example.com", "http://localhost:3000/a?b=c#d", "mailto:a@b.co"],
     invalid: [
       ["", ["format"]],
@@ -73,7 +73,7 @@ const cases = [
   },
   {
     name: "format uuid",
-    schema: k.s.string({ format: "uuid" }),
+    schema: k.s.string().format("uuid"),
     valid: ["123e4567-e89b-42d3-a456-426614174000", "123E4567-E89B-42D3-A456-426614174000"],
     invalid: [
       ["123e4567e89b42d3a456426614174000", ["format"]],
@@ -84,7 +84,7 @@ const cases = [
   },
   {
     name: "format date knows the calendar",
-    schema: k.s.string({ format: "date" }),
+    schema: k.s.string().format("date"),
     valid: ["2024-02-29", "1999-12-31", "0001-01-01"],
     invalid: [
       ["2023-02-29", ["format"]],
@@ -98,7 +98,7 @@ const cases = [
   },
   {
     name: "format date-time",
-    schema: k.s.string({ format: "date-time" }),
+    schema: k.s.string().format("date-time"),
     valid: ["2024-05-01T10:00:00Z", "2024-05-01T10:00:00.123Z", "2024-05-01T10:00:00+02:00"],
     invalid: [
       ["2024-05-01", ["format"]],
@@ -124,7 +124,7 @@ const cases = [
   },
   {
     name: "number bounds are inclusive",
-    schema: k.s.number({ minimum: -1, maximum: 1 }),
+    schema: k.s.number().min(-1).max(1),
     valid: [-1, 0, 0.5, 1],
     invalid: [
       [-1.0001, ["minimum"]],
@@ -133,7 +133,7 @@ const cases = [
   },
   {
     name: "integer",
-    schema: k.s.integer({ minimum: 1, maximum: 65535 }),
+    schema: k.s.integer().min(1).max(65535),
     valid: [1, 400, 65535],
     invalid: [
       [1.5, ["type"]],
@@ -173,7 +173,7 @@ const cases = [
   },
   {
     name: "array",
-    schema: k.s.array({ items: k.s.string(), minItems: 1, maxItems: 2 }),
+    schema: k.s.array(k.s.string()).min(1).max(2),
     valid: [["a"], ["a", "b"]],
     invalid: [
       [[], ["minItems"]],
@@ -200,7 +200,7 @@ const cases = [
   },
   {
     name: "object rejects non-objects",
-    schema: k.s.object({ a: k.s.optional(k.s.string()) }),
+    schema: k.s.object({ a: k.s.string().optional() }),
     valid: [{}, { a: "x" }, { a: undefined }, Object.create(null)],
     invalid: [
       [null, ["type"]],
@@ -223,14 +223,14 @@ for (const { name, schema, valid, invalid } of cases) {
 }
 
 test("an invalid pattern fails when the schema is defined, not when it is used", () => {
-  assert.throws(() => k.s.string({ pattern: "(" }), SyntaxError);
+  assert.throws(() => k.s.string().pattern("("), SyntaxError);
 });
 
 const server = k.s.object({
-  port: k.s.integer({ minimum: 1 }),
+  port: k.s.integer().min(1),
   host: k.s.string(),
-  tags: k.s.optional(k.s.array({ items: k.s.string() })),
-  limits: k.s.optional(k.s.object({ perMinute: k.s.integer() })),
+  tags: k.s.array(k.s.string()).optional(),
+  limits: k.s.object({ perMinute: k.s.integer() }).optional(),
 });
 
 test("object collects every issue, unknown keys first, then the shape in order", () => {
@@ -265,7 +265,7 @@ test("parse returns a copy, so later changes to the input do not reach it", () =
 });
 
 test("object reads own keys only, never inherited members", () => {
-  const inherited = k.s.object({ toString: k.s.string(), constructor: k.s.optional(k.s.string()) });
+  const inherited = k.s.object({ toString: k.s.string(), constructor: k.s.string().optional() });
   assert.deepEqual(issuesOf({ schema: inherited, input: {} }), ["toString.required"]);
   assert.deepEqual(inherited.parse({ toString: "a" }), { toString: "a" });
 
@@ -322,9 +322,9 @@ test("a shape can be reused to extend an object", () => {
 });
 
 test("array and record return new containers with the parsed items", () => {
-  const trimmed = k.s.transform({ schema: k.s.string(), to: (text) => text.trim() });
+  const trimmed = k.s.string().transform((text) => text.trim());
   const input = [" a ", "b "];
-  const parsed = k.s.array({ items: trimmed }).parse(input);
+  const parsed = k.s.array(trimmed).parse(input);
   assert.deepEqual(parsed, ["a", "b"]);
   assert.deepEqual(input, [" a ", "b "]);
   assert.deepEqual(k.s.record(trimmed).parse({ x: " a " }), { x: "a" });

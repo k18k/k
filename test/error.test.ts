@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { k, KError } from "../src/k.ts";
 
 const schema = k.s.object({
-  port: k.s.integer({ minimum: 1 }),
+  port: k.s.integer().min(1),
   mode: k.s.enum(["http", "tcp"]),
-  tags: k.s.array({ items: k.s.string() }),
+  tags: k.s.array(k.s.string()),
 });
 
 const invalid = { port: 0, mode: "udp", tags: ["a", 1], debug: true };

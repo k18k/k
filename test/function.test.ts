@@ -7,9 +7,9 @@ const callUnchecked = ({ fn, input }: { fn: (input: never) => unknown; input: un
   fn(input as never);
 
 const shape = {
-  port: k.s.integer({ minimum: 1 }),
-  host: k.s.default({ schema: k.s.string(), value: "localhost" }),
-  tags: k.s.optional(k.s.array({ items: k.s.string() })),
+  port: k.s.integer().min(1),
+  host: k.s.string().default("localhost"),
+  tags: k.s.array(k.s.string()).optional(),
 };
 
 test("k.f hands the function the parsed input and returns its result", (t) => {
