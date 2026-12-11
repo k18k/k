@@ -38,7 +38,7 @@ createIngress({ port: "400" }); // compile error, and a KError at runtime
 k installs straight from its public GitHub repository, with no account, token or registry setup:
 
 ```sh
-npm install "git+https://github.com/k18k/k.git#semver:^0.3.0" --allow-git=root
+npm install "git+https://github.com/k18k/k.git#semver:^0.4.0" --allow-git=root
 ```
 
 npm 12 and newer refuse git dependencies unless told otherwise, which is what `--allow-git=root` is for. To keep later installs working, put the setting in an `.npmrc` file next to your `package.json`:
